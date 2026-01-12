@@ -3,18 +3,26 @@ import os
 import time
 from datetime import datetime
 from openai import OpenAI
+import matplotlib
+matplotlib.use('Agg')  # Use non-interactive backend for thread safety
 import matplotlib.pyplot as plt
 from matplotlib import colors
+from matplotlib.figure import Figure
+from matplotlib.backends.backend_agg import FigureCanvasAgg as FigureCanvas
+import concurrent.futures
+import threading
 
 from template import construct_prompt, parse_output
 
 # Configuration
-API_KEY = "L4G6YnPuCiAzsJDyNhDhdrtkVUj2oBP2hUtt9kkde9Q="  # REPLACE WITH YOUR DEEPSEEK API KEY
-BASE_URL = "https://cjekjqg5pcqqcghkjb9gegboopdcdpmc.openapi-qb-ai.sii.edu.cn/v1"  # DeepSeek Official Endpoint
-MODEL_NAME = "DeepSeek-V3.2-Exp"  # V3.2 non-reasoning as requested
+API_KEY = "sk-fb61f5560c4a475ab2662dcfe34bc7cf"  # REPLACE WITH YOUR DEEPSEEK API KEY
+BASE_URL = "https://api.deepseek.com/v1"  # DeepSeek Official Endpoint
+MODEL_NAME = "deepseek-chat"  # V3.2 non-reasoning as requested
 INPUT_FILE = "val.jsonl"  # Ensure this file exists
-OUTPUT_FILE = "results/{strategy_name}_result.json"
+OUTPUT_FILE = "results/{strategy_name}_result_{timestamp}.json"
 
+# Lock for synchronized printing to avoid interleaved console output
+print_lock = threading.Lock()
 
 def load_jsonl(path):
     """Reads the JSONL file."""
@@ -46,9 +54,10 @@ def check_accuracy(prediction, ground_truth):
 
 
 def speak_and_listen(client, messages, temperature=1.0, retries=3):
-    """Calls the Model API."""
+    """Calls the Model API and returns content, usage stats, and duration."""
     for attempt in range(retries):
         try:
+            start_time = time.time()
             response = client.chat.completions.create(
                 model=MODEL_NAME,
                 messages=messages,
@@ -56,17 +65,32 @@ def speak_and_listen(client, messages, temperature=1.0, retries=3):
                 max_tokens=8000,
                 stream=False
             )
-            answer = response.choices[0].message.content
-            # print(answer)
+            duration = time.time() - start_time
             
-            return response.choices[0].message.content
+            content = response.choices[0].message.content
+            
+            # Extract token usage if available
+            usage = {
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "total_tokens": 0
+            }
+            if hasattr(response, 'usage') and response.usage:
+                usage["input_tokens"] = response.usage.prompt_tokens
+                usage["output_tokens"] = response.usage.completion_tokens
+                usage["total_tokens"] = response.usage.total_tokens
+
+            return content, usage, duration
         except Exception as e:
-            print(f"Attempt {attempt+1} failed: {e}")
+            with print_lock:
+                print(f"Attempt {attempt+1} failed: {e}")
             time.sleep(2) # Wait before retry
+    return "", {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}, 0
 
 def plot_comparison(pred_grid, truth_grid, filename):
     """
     Plots the Prediction and Ground Truth side-by-side in a single image.
+    Thread-safe implementation using Figure object directly.
     """
     # ARC uses 10 colors (0-9)
     cmap = colors.ListedColormap([
@@ -75,52 +99,43 @@ def plot_comparison(pred_grid, truth_grid, filename):
     ])
     norm = colors.Normalize(vmin=0, vmax=9)
 
-    # Create a figure with 2 subplots (1 row, 2 columns)
-    fig, axes = plt.subplots(1, 2, figsize=(8, 4))
+    # Create Figure object explicitly (thread-safe)
+    fig = Figure(figsize=(8, 4))
+    canvas = FigureCanvas(fig)
     
     # --- Plot Prediction (Left) ---
+    ax0 = fig.add_subplot(1, 2, 1)
     if pred_grid and isinstance(pred_grid, list):
         try:
-            axes[0].imshow(pred_grid, cmap=cmap, norm=norm)
-            axes[0].set_title("Prediction")
+            ax0.imshow(pred_grid, cmap=cmap, norm=norm)
+            ax0.set_title("Prediction")
         except Exception:
-            axes[0].text(0.5, 0.5, "Render Error", ha='center')
+            ax0.text(0.5, 0.5, "Render Error", ha='center')
     else:
-        axes[0].text(0.5, 0.5, "Invalid Output", ha='center')
-    axes[0].axis('off')
+        ax0.text(0.5, 0.5, "Invalid Output", ha='center')
+    ax0.axis('off')
 
     # --- Plot Ground Truth (Right) ---
-    axes[1].imshow(truth_grid, cmap=cmap, norm=norm)
-    axes[1].set_title("Ground Truth")
-    axes[1].axis('off')
+    ax1 = fig.add_subplot(1, 2, 2)
+    ax1.imshow(truth_grid, cmap=cmap, norm=norm)
+    ax1.set_title("Ground Truth")
+    ax1.axis('off')
 
     # Final layout adjustments and save
-    plt.tight_layout()
-    plt.savefig(filename)
-    plt.close()
+    fig.tight_layout()
+    fig.savefig(filename)
+    # Figure is garbage collected, no explicit close needed like in pyplot state machine
 
-def run_evaluation(strategy_name):
-    """Runs the full evaluation for a specific strategy."""
-    client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
-    dataset = load_jsonl(INPUT_FILE)
-
-    total = len(dataset)
-    correct = 0
-    results = []
-    
-    plot_dir = f"results/plots/{strategy_name}"
-    os.makedirs(plot_dir, exist_ok=True)
-
-    print(f"\n--- Starting Evaluation: Strategy '{strategy_name}' ---")
-
-    for i, task in enumerate(dataset):
+def process_single_task(client, task, i, total, strategy_name, plot_dir):
+    """
+    Worker function to process a single task.
+    """
+    try:
         # 1. Construct Prompt
         messages = construct_prompt(task, strategy=strategy_name)
 
         # 2. Call API
-        # Adding a small sleep to avoid rate limits if necessary
-        # time.sleep(0.5) 
-        raw_response = speak_and_listen(client, messages)
+        raw_response, usage, duration = speak_and_listen(client, messages)
 
         # 3. Parse Output
         prediction = parse_output(raw_response)
@@ -131,59 +146,165 @@ def run_evaluation(strategy_name):
 
         # 5. Check Accuracy
         score = check_accuracy(prediction, ground_truth)
-        correct += score
         
+        # Plotting
         if prediction: 
             try:
                 status = "success" if score == 1 else "fail"
                 filename = f"{plot_dir}/task_{i}_{status}.png"
-                
                 plot_comparison(prediction, ground_truth, filename)
-                
             except Exception as e:
-                print(f"Plotting error on task {i}: {e}")
+                with print_lock:
+                    print(f"Plotting error on task {i}: {e}")
 
-        results.append({
+        # Log status
+        with print_lock:
+            print(f"Task {i + 1}/{total}: {'SUCCESS' if score else 'FAIL'} (Time: {duration:.2f}s, In: {usage['input_tokens']}, Out: {usage['output_tokens']})")
+
+        return {
             "id": i,
             "correct": score,
-            "prediction": prediction
-        })
+            "prediction": prediction,
+            "time_used": duration,
+            "input_tokens": usage["input_tokens"],
+            "output_tokens": usage["output_tokens"]
+        }
+
+    except Exception as e:
+        with print_lock:
+            print(f"Critical error processing task {i}: {e}")
+        return {
+            "id": i,
+            "correct": 0,
+            "prediction": None,
+            "time_used": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "error": str(e)
+        }
+
+def run_evaluation(strategy_name):
+    """Runs the full evaluation for a specific strategy using multi-threading."""
+    client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
+    dataset = load_jsonl(INPUT_FILE)
+
+    total = len(dataset)
+    results = []
+    
+    # Generate timestamp once for consistency between plots and output file
+    current_timestamp = datetime.now().timestamp()
+    
+    plot_dir = f"results/plots/{strategy_name}/{current_timestamp}"
+    os.makedirs(plot_dir, exist_ok=True)
+    
+    stats_dir = f"{plot_dir}/statistics"
+    os.makedirs(stats_dir, exist_ok=True)
+
+    print(f"\n--- Starting Evaluation: Strategy '{strategy_name}' (Parallel Execution) ---")
+
+    # Use ThreadPoolExecutor to run tasks in parallel
+    max_workers = 10  # As requested
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
+        # Submit all tasks
+        futures = [
+            executor.submit(process_single_task, client, task, i, total, strategy_name, plot_dir)
+            for i, task in enumerate(dataset)
+        ]
         
-        os.makedirs(os.path.dirname(OUTPUT_FILE), exist_ok=True)
-        with open(OUTPUT_FILE.format(strategy_name=strategy_name), 'w', encoding='utf-8') as f:
-            json.dump(results, f, ensure_ascii=False, indent=4)
+        # Gather results as they complete (optional, just ensuring we wait for all)
+        for future in concurrent.futures.as_completed(futures):
+            results.append(future.result())
 
-        print(f"Task {i + 1}/{total}: {'SUCCESS' if score else 'FAIL'}")
+    # Sort results by ID to maintain order in output file/plots
+    results.sort(key=lambda x: x['id'])
+    
+    # Calculate correct count
+    correct = sum(r['correct'] for r in results)
 
+    # --- Statistics & Plotting (Main Thread) ---
+    if results:
+        times = [r["time_used"] for r in results]
+        in_tokens = [r["input_tokens"] for r in results]
+        out_tokens = [r["output_tokens"] for r in results]
+        task_ids = [r["id"] + 1 for r in results]
+
+        avg_time = sum(times) / len(times)
+        avg_in = sum(in_tokens) / len(in_tokens)
+        avg_out = sum(out_tokens) / len(out_tokens)
+
+        print(f"\n--- Statistics for '{strategy_name}' ---")
+        print(f"Average Time: {avg_time:.2f}s")
+        print(f"Average Input Tokens: {avg_in:.1f}")
+        print(f"Average Output Tokens: {avg_out:.1f}")
+
+        # Combined Plot: Time and Tokens per Task
+        # Use pyplot here since we are in the main thread and it's simpler for single plot
+        # But for consistency and safety, let's use the OO approach or just simple plt
+        
+        fig, ax1 = plt.subplots(figsize=(12, 6))
+
+        # Plot Time on Primary Y-axis (Left)
+        color_time = 'tab:blue'
+        ax1.set_xlabel('Task ID')
+        ax1.set_ylabel('Time (s)', color=color_time)
+        line1, = ax1.plot(task_ids, times, marker='o', linestyle='-', color=color_time, label='Time Used')
+        ax1.tick_params(axis='y', labelcolor=color_time)
+        ax1.grid(True)
+
+        # Create Secondary Y-axis (Right) for Tokens
+        ax2 = ax1.twinx()
+        color_in = 'tab:green'
+        color_out = 'tab:orange'
+        ax2.set_ylabel('Token Count', color='black')
+        
+        line2, = ax2.plot(task_ids, in_tokens, marker='s', linestyle='--', color=color_in, label='Input Tokens')
+        line3, = ax2.plot(task_ids, out_tokens, marker='^', linestyle=':', color=color_out, label='Output Tokens')
+        ax2.tick_params(axis='y', labelcolor='black')
+
+        # Combine legends
+        lines = [line1, line2, line3]
+        labels = [l.get_label() for l in lines]
+        ax1.legend(lines, labels, loc='upper left')
+
+        plt.title(f"Time and Token Usage per Task ({strategy_name})")
+        plt.tight_layout()
+        plt.savefig(f"{stats_dir}/combined_metrics.png")
+        plt.close()
+
+    os.makedirs(os.path.dirname(OUTPUT_FILE), exist_ok=True)
+    with open(OUTPUT_FILE.format(strategy_name=strategy_name, timestamp=current_timestamp), 'w', encoding='utf-8') as f:
+        json.dump(results, f, ensure_ascii=False, indent=4)
+    
     accuracy = (correct / total) * 100
     print(f"Strategy: {strategy_name} | Accuracy: {accuracy:.2f}% ({correct}/{total})")
-    return accuracy
+    return accuracy, avg_time, avg_in, avg_out
 
 
 def main():
-    if "sk-" in API_KEY:
-        print("Please set your API Key in test_prompy.py")
-        return
-
     # List of strategies to test
     strategies = [
         "baseline",
         "cot",
-        # "role_play",
-        # "python_coder",
-        # "detailed_guidelines",
-        # "analogy"
+        "role_play",
+        "python_coder",
+        "detailed_guidelines",
+        "analogy"
     ]
 
     final_report = {}
 
     for strat in strategies:
-        acc = run_evaluation(strat)
-        final_report[strat] = acc
+        acc, avg_time, avg_in, avg_out = run_evaluation(strat)
+        final_report[strat] = {
+            "accuracy": acc,
+            "avg_time": avg_time,
+            "avg_in": avg_in,
+            "avg_out": avg_out
+        }
 
     print("\n\n=== Final Comparative Report ===")
-    for strat, acc in final_report.items():
-        print(f"{strat:<20}: {acc:.2f}%")
+    for strat, metrics in final_report.items():
+        print(f"{strat:<20}: Acc: {metrics['accuracy']:.2f}% | Time: {metrics['avg_time']:.2f}s | In: {metrics['avg_in']:.1f} | Out: {metrics['avg_out']:.1f}")
 
 
 if __name__ == "__main__":

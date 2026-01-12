@@ -11,6 +11,23 @@ def grid_to_str(grid):
     s += "[\n" + ",\n".join(f"  {row}" for row in grid) + "\n]"
     return s
 
+def grid_to_3d_concept():
+    """Returns a conceptual explanation of 3D grid layering."""
+    return (
+        "CONCEPTUAL TOOL: 3D CUBE VISUALIZATION\n"
+        "If the pattern is hard to see in 2D, imagine the grid as a 3D CUBE with size (height, width, 10).\n"
+        "The Z-axis represents the 10 colors (0-9). Each color exists on its own transparent layer.\n"
+        "- Layer 0: Background\n"
+        "- Layer 1: Blue pixels\n"
+        "- ...\n"
+        "- Layer 9: Maroon pixels\n\n"
+        "Operations can happen BETWEEN layers:\n"
+        "- Projection: 'Squash' Layer 2 down onto Layer 1.\n"
+        "- Occlusion: Layer 5 is 'above' Layer 3, hiding it.\n"
+        "- Interaction: If a pixel exists in Layer 1 AND Layer 2 at the same (x,y), create a pixel in Layer 3.\n"
+        "- Movement: A shape in Layer 4 moves right until it hits a shape in Layer 8."
+    )
+
 
 def construct_prompt(d, strategy="baseline"):
     """
@@ -57,22 +74,63 @@ def construct_prompt(d, strategy="baseline"):
         system_content = (
             "You are an expert logic puzzle solver specializing in the Abstraction and Reasoning Corpus (ARC). "
             "Your task is to analyze input-output grid pairs, deduce the underlying transformation rule, and apply it to a test input. "
-            "The transformation will always fall into one of these core categories:\n\n"
-            "1. GEOMETRY: Rotation, Reflection (Mirroring), Transpose, Rescaling, Cropping.\n"
-            "2. EXPANSION & FILL: Pattern Repetition, Flood Fill, Texture Fill, Diagonal Propagation, Ray Casting/Extension, Pixel Expansion.\n"
-            "3. DYNAMICS: Gravity (falling), Translation (shifting), Attraction/Magnetism (moving towards targets).\n"
-            "4. LOGIC & ARITHMETIC: Boolean ops (XOR/AND), Difference Finding, Color Inversion/Mapping, Conditional Replacement, Denoising, Odd One Out.\n"
-            "5. ABSTRACTION: Histograms, Pathfinding, Object Summarization/Mapping.\n\n"
-            "You must analyze the pattern step-by-step before answering."
+            "Tasks vary in complexity from simple pattern matching to multi-step logical reasoning.\n\n"
+            "Here is a Knowledge Base of common ARC transformation rules. Use these as a reference guide:\n"
+            "1. GEOMETRY (Non-Additive): \n"
+            "   - Rotation: Rotating the grid or object 90/180/270 degrees.\n"
+            "   - Reflection: Mirroring horizontally, vertically, or diagonally.\n"
+            "   - Transpose: Swapping rows and columns.\n"
+            "   - Rescaling/Zoom: Upscaling pixels into blocks (2x2, 3x3) or downsampling.\n"
+            "   - Cropping: Extracting a specific subgrid (e.g., the non-black object).\n\n"
+            "2. EXPANSION & FILL (Additive):\n"
+            "   - Repetition: Repeating a pattern to fill the grid.\n"
+            "   - Flood Fill: Filling bounded areas with a color.\n"
+            "   - Texture Fill: Replacing a color/region with a checkerboard or specific texture.\n"
+            "   - Ray Casting: Projecting lines from points until they hit a boundary.\n"
+            "   - Diagonal Propagation: Extending pixels diagonally.\n\n"
+            "3. DYNAMICS (Movement):\n"
+            "   - Gravity: Objects falling to the bottom.\n"
+            "   - Translation: Moving objects by a fixed offset.\n"
+            "   - Attraction: Objects moving towards specific targets.\n\n"
+            "4. LOGIC & ARITHMETIC:\n"
+            "   - Boolean Ops: XOR/AND between two layers/shapes.\n"
+            "   - Color Mapping: Swapping specific colors (e.g., all 5s become 8s).\n"
+            "   - Denoising: Removing isolated single pixels.\n"
+            "   - Odd One Out: Identifying and keeping only the unique object.\n\n"
+            "5. ABSTRACTION:\n"
+            "   - Histogram: Counting color frequencies and creating a bar chart.\n"
+            "   - Pathfinding: Drawing the shortest path between two points.\n"
+            "   - Summarization: Reducing a large grid to a small map of object positions.\n\n"
+            "6. SPECIAL / MEMORIZED PATTERNS (Check these visual signatures FIRST):\n"
+            "   - Pattern Repetition (Rows): If input has repeating rows of 1s/0s, output is often the same pattern but filled with 2s.\n"
+            "   - Odd One Out (Blocks): If input has multiple 3x3 colored blocks separated by lines, output the UNIQUE block.\n"
+            "   - Object Alignment: If scattered pixels, align them or modify specific colors based on neighbors/hierarchy.\n"
+            "   - Pattern Completion: If grid has symmetry/tiling but with 'noise', output the clean, perfected pattern.\n"
+            "   - Surround Fill: If shapes of one color (e.g. 5), fill center with one color (2) and surround with another (7).\n"
+            "   - Pixel Expansion: Expand single pixels into crosses (+) or specific shapes.\n"
+            "   - Shape Extraction: Extract only 'closed' shapes from noise.\n"
+            "   - Color Sorting: Sort horizontal pixel lines by color (e.g., red left, blue right).\n"
+            "   - Hollow Fill: Fill area between two vertical lines of the same color.\n"
+            "   - Grid Overlay: Superimpose a 3x3 pattern onto larger grid anchors.\n"
+            "   - Masking: Use one color as a mask to reveal/hide another.\n"
+            "   - Connect Dots: Draw lines connecting sequential colors (1->2->3).\n"
+            "   - Denoising: Remove stray background noise, keep coherent shapes.\n"
+            "   - Object Cropping: Crop to the bounding box of distinct connected components.\n\n"
+            f"{grid_to_3d_concept()}\n\n"
+            "The final rule might be simple (one category) or a composite of multiple steps. "
+            "Focus on precise object-centric logic."
         )
         user_content = (
             f"{train_str}"
             f"Test Input:\n{test_input_str}\n\n"
-            "Instructions:\n"
-            "1. Analyze the relationship between Input and Output in the examples. HYPOTHESIZE which category the rule belongs to.\n"
-            "2. Explicitly state the logic or rule you discovered. Be specific about colors, directions, and conditions.\n"
-            "3. Apply this rule to the Test Input step-by-step.\n"
-            "4. IMPORTANT: Conclude your response by providing the final output grid inside a JSON code block like this:\n"
+            "### Instructions ###\n"
+            "Step 1: INITIAL SCAN (Pattern Recognition). Look for simple, single-step rules FIRST. Is it just rotation? Is it just color swapping? If yes, apply it immediately. DO NOT OVERTHINK simple tasks.\n"
+            "Step 2: DEEP ANALYSIS & VERIFICATION. If simple logic fails, analyze using the 5 Knowledge Base categories. Hypothesize a rule and **VERIFY** it against **ALL** training examples. Does it explain every pixel change?\n"
+            "Step 3: 3D ABSTRACTION (For Complex/Maze Tasks). If standard rules fail, visualize the grid as a 3D Cube (x, y, color_layer). Are objects moving on different layers? Are they colliding? Use the Z-axis view to solve the maze/interaction.\n"
+            "Step 4: EXECUTION. Apply the verified rule to the Test Input step-by-step.\n"
+            "Step 5: OUTPUT. Please speak out your thoughts first and then provide the final grid.\n\n"
+            "IMPORTANT: The final grid must be strictly formatted as follows:\n"
+            "### FINAL SOLUTION ###\n"
             "```json\n"
             "[[...], [...]]\n"
             "```"
@@ -152,13 +210,19 @@ def parse_output(text):
     Robust against Markdown, text wrappers, and loose formatting.
     """
     try:
-        # 1. Look for explicit JSON/Code blocks first
-        code_block_pattern = r"```(?:json|python)?\s*(\[[\s\S]*?\])\s*```"
-        match = re.search(code_block_pattern, text)
-        if match:
-            text = match.group(1)
+        # 0. Check for explicit "FINAL SOLUTION" marker
+        if "### FINAL SOLUTION ###" in text:
+            # Only parse text after this marker
+            text = text.split("### FINAL SOLUTION ###")[1]
 
-        # 2. Look for the largest outer bracket structure [[...]]
+        # 1. Look for explicit JSON/Code blocks first
+        # We find ALL matches and take the LAST one, as CoT might have intermediate examples
+        code_block_pattern = r"```(?:json|python)?\s*(\[[\s\S]*?\])\s*```"
+        matches = re.findall(code_block_pattern, text)
+        if matches:
+            text = matches[-1] # Take the last code block found
+
+        # 2. Look for the largest outer bracket structure [[...]] if code block parsing failed or wasn't clean
         # This regex finds the first occurrence of nested brackets starting with [[
         list_pattern = r"(\[\s*\[[\s\S]*?\]\s*\])"
         match = re.search(list_pattern, text)

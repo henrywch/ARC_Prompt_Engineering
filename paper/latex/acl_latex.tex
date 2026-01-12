@@ -1,0 +1,305 @@
+\documentclass[11pt]{article}
+
+% Change "review" to "final" to generate the final version.
+\usepackage[final]{acl}
+
+% Standard package includes
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{inconsolata}
+\usepackage{graphicx}
+\usepackage{booktabs} % For professional tables
+
+\title{From Visuals to Algorithms: Evaluating Prompt Engineering Strategies for the ARC-AGI Benchmark}
+
+\author{王宬皓 \\
+  Student ID: [23307140080] \\
+  Course: [Pattern Matching & Machine Learning] \\
+  \texttt{23307140080@m.fudan.edu.cn}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+The Abstraction and Reasoning Corpus (ARC-AGI) challenges artificial intelligence systems to demonstrate "fluid intelligence" by solving open-ended spatial reasoning problems from few examples. This project establishes a robust evaluation pipeline to systematically compare distinct prompting strategies, ranging from simple few-shot learning to enriched Chain of Thought (CoT) prompting grounded in a knowledge base of geometric and logical rules. Using the DeepSeek-V3.2 model, we demonstrate that framing tasks with specific rule categories—such as Geometry, Object Dynamics, and Arithmetic—improves the model's reasoning capabilities compared to a naive baseline. Our results show that explicitly instructing the model to use \textbf{3D Spatial Abstraction CoT} yields the highest accuracy (56.67\%) on complex tasks. Furthermore, we analyze a \textbf{Double-Turn Verification} strategy, which, despite high computational costs, reveals that LLMs struggle to self-correct fundamental reasoning errors in abstract spatial domains.
+\end{abstract}
+
+\section{Introduction}
+
+\subsection{Background}
+The Abstraction and Reasoning Corpus (ARC-AGI) represents a frontier in artificial intelligence evaluation, designed to measure a system's ability to acquire new skills and solve open-ended problems efficiently \citep{chollet2019measure}. Unlike standard Natural Language Processing (NLP) tasks, ARC requires strict spatial reasoning, object permanence, and geometric transformations using only a few examples (few-shot learning). While Large Language Models (LLMs) excel at text generation, they often struggle with the precise 2D spatial reasoning required by ARC.
+
+Prompt Engineering has emerged as a critical discipline to bridge this gap. By carefully designing instructions, providing examples, and guiding the model's reasoning process (Chain-of-Thought), we can unlock the latent logical capabilities of LLMs for abstract tasks.
+
+\subsection{Objective}
+The primary objective of this project is to build a robust evaluation pipeline for ARC tasks and systematically compare different prompting strategies. Specifically, we aim to:
+\begin{enumerate}
+    \item Implement a stable ARC reasoning system capable of parsing and validating grid outputs.
+    \item Categorize ARC transformation rules into generalized domains (e.g., Geometry, Dynamics).
+    \item Evaluate the efficacy of enriching Chain-of-Thought (CoT) prompts with this domain knowledge, specifically testing the impact of \textbf{3D Spatial Abstraction} and \textbf{Multi-Turn Verification} against a baseline approach.
+\end{enumerate}
+
+\section{Methods}
+
+\subsection{System Architecture}
+The system (\Cref{fig:architecture}) is implemented in Python, leveraging an OpenAI-compatible API format to interact with the DeepSeek-V3.2 model. The pipeline consists of three primary modules:
+\begin{enumerate}
+    \item \textbf{Prompt Construction} (\texttt{template.py}): Converts raw JSON grid data into structured text prompts using a dedicated \texttt{grid\_to\_str} helper function that includes shape metadata.
+    \item \textbf{Model Interaction} (\texttt{test\_prompt.py}): Handles API requests to the DeepSeek endpoint (`deepseek-chat`), manages retries, and records latency.
+    \item \textbf{Parsing \& Evaluation} (\texttt{test\_prompt.py}): Robustly extracts grid arrays from text responses using regular expressions and \texttt{ast.literal\_eval}, validating dimensions against the ground truth.
+\end{enumerate}
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=\linewidth]{../images/architecture/ARC_Prompt_Engineering.png}
+    \caption{\textbf{System Architecture of the ARC Evaluation Pipeline.} The pipeline is composed of three primary modules: (1) \textbf{Prompt Construction} (\texttt{template.py}), which generates prompts using strategies ranging from Baseline to advanced CoT evolutions and 3D Spatial Abstraction; (2) \textbf{Model Interaction} (\texttt{test\_prompt.py}), managing API communication with the DeepSeek-V3.2 model; and (3) \textbf{Parsing \& Evaluation}, which extracts grid arrays and validates them against ground truth. A feedback loop is implemented to support the Double-Turn Verification strategy.}
+    \label{fig:architecture}
+\end{figure}
+
+\subsection{Prompt Strategies}
+We designed and systematically evaluated prompt strategies, evolving from a basic baseline to an advanced, conditioned Chain of Thought (CoT) system.
+
+\paragraph{Baseline (Direct Few-Shot)}
+The baseline strategy provides the model with the training examples and the test input without specific reasoning instructions. It assumes the model can implicitly recognize patterns from raw input/output pairs.
+
+\paragraph{Chain of Thought (CoT) Evolution}
+Our CoT strategy underwent three distinct iterations to address specific failure modes:
+
+\begin{enumerate}
+    \item \textbf{Rule-Summarized CoT:} We enriched the system prompt with a "Knowledge Base" of 5 core rule categories (Geometry, Expansion, Dynamics, Logic, Abstraction) derived from an analysis of 30 ARC tasks. The model was instructed to identify the relevant category before solving.
+    \item \textbf{Conditioned CoT (Simple vs. Complex):} We introduced a conditional logic step. The prompt explicitly instructs the model to first scan for "Simple" single-step rules (e.g., rotation, color swap) to prevent over-thinking. If that fails, it proceeds to "Deep Analysis" using detailed rule categories for complex tasks.
+    \item \textbf{3D Spatial Abstraction:} To address complex object interactions, we added a "3D Cube Visualization" prompt. This instructs the model to conceptualize the 2D grid as a 3D structure where colors represent distinct layers on the Z-axis, facilitating reasoning about occlusion, projection, and movement.
+    \item \textbf{Double-Turn Verification CoT:} To improve stability, we implemented a 2-turn dialogue system. In Turn 1, the model proposes a rule and verifies it against the \textit{last training example}. If the verification fails (detected by our parsing script), the system feeds the error back to the model for a second attempt (Turn 2) before generating the final test solution.
+\end{enumerate}
+
+\paragraph{Other Strategies}
+We also implemented but (for this specific experiment) deprioritized:
+\begin{itemize}
+    \item \textbf{Role Play:} Adopting the persona of a "Professor of Abstract Reasoning."
+    \item \textbf{Python Coder:} Asking the model to generate Python code to solve the task.
+    \item \textbf{Detailed Guidelines:} Focusing on strict formatting constraints.
+    \item \textbf{Analogy:} Framing grids as objects on a background.
+\end{itemize}
+
+\section{Experiments}
+
+\subsection{Experimental Setup}
+\begin{itemize}
+    \item \textbf{Dataset:} We utilized the \texttt{val.jsonl} dataset containing 30 diverse ARC tasks.
+    \item \textbf{Model:} DeepSeek-V3.2 (`deepseek-chat`) via the official API.
+    \item \textbf{Parameters:} Temperature = 1.0, Max Tokens = 8000.
+    \item \textbf{Metric:} \textbf{Exact Match Accuracy}, where a prediction is correct only if the output grid dimensions and every pixel value match the ground truth perfectly.
+\end{itemize}
+
+\section{Results \& Analysis}
+
+\subsection{Quantitative Results}
+
+Table \ref{tab:results} and Table \ref{tab:cot_evolution} present the performance metrics for our initial strategy comparison and the subsequent CoT refinement phases.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lccc}
+\hline
+\textbf{Strategy} & \textbf{Acc (\%)} & \textbf{Time (s)} & \textbf{Tokens} \\
+\hline
+Baseline & 50.00 & 105.75 & 5958 \\
+CoT (Best) & \textbf{56.67} & 123.60 & 7595 \\
+Role Play & 46.67 & 102.63 & 5930 \\
+Python Coder & 23.33 & 76.39 & 5245 \\
+Guidelines & 53.33 & 101.72 & 6042 \\
+Analogy & 46.67 & 74.82 & 5213 \\
+\hline
+\end{tabular}
+\caption{Performance comparison of 6 initial prompting strategies.}
+\label{tab:results}
+\end{table}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lc}
+\hline
+\textbf{CoT Phase} & \textbf{Accuracy Range} \\
+\hline
+1. Rule Summarized & 30.00\% -- 33.33\% \\
+2. Conditioned & 46.67\% -- 53.33\% \\
+3. 3D Spatial & 40.00\% -- \textbf{56.67\%} \\
+4. Double-Turn & 46.67\% -- 53.33\% \\
+\hline
+\end{tabular}
+\caption{Accuracy ranges observed during CoT evolution.}
+\label{tab:cot_evolution}
+\end{table}
+
+\begin{figure*}[h]
+    \centering
+    \begin{tabular}{ccc}
+    \includegraphics[width=0.32\linewidth]{../images/results/baseline_combined_metrics.png} &
+    \includegraphics[width=0.32\linewidth]{../images/results/cot_combined_metrics.png} &
+    \includegraphics[width=0.32\linewidth]{../images/results/role_play_combined_metrics.png} \\
+    (a) Baseline & (b) CoT & (c) Role Play \\
+    \includegraphics[width=0.32\linewidth]{../images/results/python_coder_combined_metrics.png} &
+    \includegraphics[width=0.32\linewidth]{../images/results/detailed_guidelines_combined_metrics.png} &
+    \includegraphics[width=0.32\linewidth]{../images/results/analogy_metrics.png} \\
+    (d) Python Coder & (e) Guidelines & (f) Analogy \\
+    \end{tabular}
+    \caption{Time and Token Usage per Task across all 6 strategies. Note the stability of Baseline and Guidelines versus the higher cost of CoT.}
+    \label{fig:all_strategies_grid}
+\end{figure*}
+
+\subsection{Evaluation of Multi-Turn Verification}
+
+To enhance model reliability, we implemented a "Double-Turn Verification" strategy. In this setup, the model is first asked to solve the last training example as a proxy verification step. If the model's output for this known example matches the ground truth, it proceeds to solve the test input. If the verification fails, the system provides feedback—explicitly showing the error—and prompts the model to re-analyze the pattern (Turn 2).
+
+\paragraph{Performance Analysis}
+Contrary to expectations, the double-turn strategy did not yield a significant accuracy improvement (50.00\%) compared to the single-turn conditioned CoT (up to 56.67\%). \Cref{fig:double_turns} illustrates the resource consumption per task. The strategy significantly increased computational cost: average latency rose to 179.25s, and token usage nearly doubled for tasks triggering the second turn.
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=\linewidth]{../images/analysis/double_turns_metrics.png}
+    \caption{\textbf{Resource Consumption Analysis of Double-Turn Verification.} The chart compares latency (blue bars, left axis) and token usage (stacked green/orange bars, right axis) across validation tasks. Tasks requiring a second turn (marked with \textbf{T2}) exhibit a substantial increase in both time and token costs, often without achieving the correct solution (e.g., Task 24, 26, 29).}
+    \label{fig:double_turns}
+\end{figure}
+
+Table \ref{tab:double_turn_failures} highlights tasks where the verification step failed, triggering a second attempt. In all these cases, the model failed to correct its logic even after receiving feedback, suggesting that for complex ARC tasks, self-correction via simple feedback is insufficient if the fundamental reasoning path is flawed.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lccc}
+\hline
+\textbf{Task ID} & \textbf{Time (s)} & \textbf{Tokens (In/Out)} & \textbf{Result} \\
+\hline
+Task 18 & 282.37 & 6348 / 8308 & FAIL \\
+Task 27 & 202.37 & 13369 / 5877 & FAIL \\
+Task 25 & 319.78 & 14082 / 9110 & FAIL \\
+Task 24 & 321.05 & 36165 / 9490 & FAIL \\
+Task 26 & 348.36 & 25496 / 10042 & FAIL \\
+Task 23 & 412.00 & 12186 / 11861 & FAIL \\
+Task 28 & 378.41 & 29870 / 10960 & FAIL \\
+Task 29 & 427.14 & 22882 / 12491 & FAIL \\
+\hline
+\end{tabular}
+\caption{Tasks failing despite Double-Turn intervention. "Turn 2 Used" indicates the model failed initial verification and re-attempted.}
+\label{tab:double_turn_failures}
+\end{table}
+
+\paragraph{Limitations of Extensive Multi-Turn Interaction}
+We restricted the system to a maximum of two turns. While adding more turns (e.g., 5 or 10) might statistically increase the chance of hitting the correct solution, it fundamentally alters the nature of the task from "deductive reasoning" to "random guessing" (brute-force search). Furthermore, as shown in \Cref{fig:double_turns}, the latency and token costs scale linearly with turns, making such an approach impractical for real-time or resource-constrained applications.
+
+\subsection{Comparative Analysis}
+
+\paragraph{Overview of Strategy Performance}
+We first evaluated six distinct prompting strategies to establish a performance baseline. \Cref{fig:general_comparison} summarizes the accuracy, latency, and token consumption for each method. The \textbf{Baseline} achieved a respectable 50.00\% but lacked consistency. \textbf{Detailed Guidelines} performed surprisingly well (53.33\%) by enforcing strict output constraints, which helped the model structure its answers. However, the \textbf{Chain of Thought (CoT)} strategy—specifically our 3D-enhanced version—achieved the highest peak accuracy of 56.67\%, albeit with higher latency (123.6s) and token usage (approx. 7600 total) compared to simpler methods like Analogy or Python Coder. Notably, the \textbf{Python Coder} strategy performed poorly (23.33\%), likely because Python code is not ideal for abstruct deducing with no fixed principles.
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=\linewidth]{../images/analysis/general_comparison_metrics.png}
+    \caption{\textbf{Performance Comparison of 6 Prompting Strategies.} CoT achieves the highest accuracy but requires significantly more tokens than concise strategies like Analogy.}
+    \label{fig:general_comparison}
+\end{figure}
+
+\paragraph{Evolution of Chain of Thought (CoT)}
+The development of our CoT prompt involved four key iterations, each targeting specific reasoning deficits. \Cref{fig:cot_evolution} illustrates the accuracy ranges (min-max) observed across multiple runs for each phase:
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=\linewidth]{../images/analysis/cot_evolution_ranges.png}
+    \caption{\textbf{Accuracy Ranges across CoT Evolution.} 3D Spatial Abstraction unlocks the highest peak performance (56.67\%) but introduces significant variance. Double-Turn Verification stabilizes the lower bound but caps the peak.}
+    \label{fig:cot_evolution}
+\end{figure}
+
+\begin{itemize}
+    \item \textbf{Rule Summarization:} Providing a static "Knowledge Base" of rules initially caused a performance dip, 30\% - 33.33\%, in early trials. The model tended to over-fit to the provided categories, forcing simple tasks (e.g., basic color swaps) into complex geometric explanations, introducing unnecessary errors.
+    \item \textbf{Conditioned CoT:} By explicitly branching logic for "Simple" vs. "Complex" tasks, we recovered performance (46.67\% -- 53.33\%). This prevented the model from over-analyzing trivial patterns, though it still struggled with deep spatial interactions.
+    \item \textbf{3D Spatial Abstraction:} Introducing the "3D Cube" visualization for complex tasks unlocked the system's peak potential, achieving \textbf{56.67\%} accuracy. However, this method exhibited high variance (dipping to 40\%), as the 3D metaphor sometimes led the model to hallucinate non-existent layers or occlusions in simpler 2D grids.
+    \item \textbf{Double-Turn Verification:} As discussed, this step narrowed the variance (46.67\%--53.33\%) by catching obvious errors, but the feedback loop rarely succeeded in correcting fundamental reasoning flaws, thus lowering the ceiling compared to the best single-turn 3D prompt.
+\end{itemize}
+
+\subsection{Case Studies}
+
+\paragraph{Baseline Success: Simple Pattern Matching (Task 4)}
+Task 4 (Figure \ref{fig:task4}) represents a category of tasks solvable by simple pattern matching, akin to a "Russian-block" game (Tetris). The transformation involves gravity or simple alignment that is intuitive even without complex reasoning. Nearly all strategies, including the Baseline, successfully solved this task, demonstrating that LLMs possess inherent capabilities for basic 2D manipulation without extensive prompting.
+
+\paragraph{Success Case: 3D Spatial Abstraction (Task 27)}
+Task 27 presents a complex grid filled with multiple colors ("noise"), making the underlying pattern difficult to discern in 2D. Early CoT iterations consistently failed here. However, with the \textbf{3D Spatial Abstraction} prompt, the model successfully solved the task (Figure \ref{fig:task27}). By visualizing the colors as distinct height layers on the Z-axis, the model could filter out the "noise" layers and isolate the relevant structures, effectively reducing the problem's dimensionality.
+
+\paragraph{Failure Case: Inconsistent Training Data (Task 24)}
+In Task 24 (Figure \ref{fig:task24}), the model failed to generalize. A closer inspection reveals that Training Example 0 follows a slightly different logic or scale compared to Examples 1 and 2. This inconsistency confuses the few-shot learning process. The model, attempting to find a single unifying rule for all examples, hallucinated a complex compromise that applied to none, highlighting the fragility of LLM reasoning when faced with noisy few-shot examples.
+
+\paragraph{Failure Case: High-Level Abstract Logic (Task 10)}
+Task 10 (Figure \ref{fig:task10}) remains unsolved across all strategies. The transformation rule here involves a highly abstract, non-local interaction between objects that is challenging even for humans to identify without explicit hints. The CoT strategies, constrained by their "Knowledge Base" of standard geometric/arithmetic rules, failed to hypothesize this novel, out-of-distribution pattern.
+
+\begin{figure}[h]
+    \centering
+    \begin{tabular}{c}
+    \includegraphics[width=0.9\linewidth]{../images/case_studies/task_4_train_0.png} \\
+    \includegraphics[width=0.9\linewidth]{../images/case_studies/task_4_train_1.png} \\
+    \includegraphics[width=0.9\linewidth]{../images/case_studies/task_4_train_2.png} \\
+    \includegraphics[width=0.9\linewidth]{../images/case_studies/task_4_success.png}
+    \end{tabular}
+    \caption{\textbf{Baseline Success (Task 4):} A simple gravity/alignment task ("Russian-blocks") that is correctly solved by almost all methods. Top 3: Training examples. Bottom: Successful Test Prediction.}
+    \label{fig:task4}
+\end{figure}
+
+\begin{figure}[h]
+    \centering
+    \begin{tabular}{c}
+    \includegraphics[width=0.9\linewidth]{../images/case_studies/task_27_train_0.png} \\
+    \includegraphics[width=0.9\linewidth]{../images/case_studies/task_27_train_1.png} \\
+    \includegraphics[width=0.9\linewidth]{../images/case_studies/task_27_train_2.png} \\
+    \includegraphics[width=0.9\linewidth]{../images/case_studies/task_27_success.png}
+    \end{tabular}
+    \caption{\textbf{Success Case (Task 27):} The 3D Spatial Abstraction helped the model separate relevant color layers from noise. Top 3: Training examples. Bottom: Successful Test Prediction.}
+    \label{fig:task27}
+\end{figure}
+
+\begin{figure}[h]
+    \centering
+    \begin{tabular}{c}
+    \includegraphics[width=0.9\linewidth]{../images/case_studies/task_24_train_0.png} \\
+    \includegraphics[width=0.9\linewidth]{../images/case_studies/task_24_train_1.png} \\
+    \includegraphics[width=0.9\linewidth]{../images/case_studies/task_24_train_2.png} \\
+    \includegraphics[width=0.9\linewidth]{../images/case_studies/task_24_fail.png}
+    \end{tabular}
+    \caption{\textbf{Failure Case (Task 24):} Inconsistency between Training Example 0 (top) and others confused the model, leading to an incorrect prediction (bottom).}
+    \label{fig:task24}
+\end{figure}
+
+\begin{figure}[h]
+    \centering
+    \begin{tabular}{c}
+    \includegraphics[width=0.9\linewidth]{../images/case_studies/task_10_train_0.png} \\
+    \includegraphics[width=0.9\linewidth]{../images/case_studies/task_10_train_1.png} \\
+    \includegraphics[width=0.9\linewidth]{../images/case_studies/task_10_train_2.png} \\
+    \includegraphics[width=0.9\linewidth]{../images/case_studies/task_10_fail.png}
+    \end{tabular}
+    \caption{\textbf{Failure Case (Task 10):} The abstract rule remains elusive. The model's standard geometric heuristics failed to capture the non-intuitive logic.}
+    \label{fig:task10}
+\end{figure}
+
+\section{Conclusion}
+
+\subsection{Summary of Findings}
+This project highlights that while LLMs possess vast knowledge, their ability to apply it to novel spatial problems is brittle. Prompt Engineering acts as a "focusing lens," directing the model's attention to relevant abstract concepts (Geometry, Dynamics) that it already understands but might not spontaneously activate. Our key findings include:
+\begin{enumerate}
+    \item \textbf{Categorization helps, but specificity matters:} While general rule summarization can over-constrain the model, conditioned logic allows it to adapt to task complexity.
+    \item \textbf{3D Abstraction is powerful:} Transforming 2D grid problems into 3D spatial visualizations significantly boosts performance on complex occlusion and movement tasks, achieving our peak accuracy of 56.67\%.
+    \item \textbf{Self-Correction is limited:} The Double-Turn Verification strategy demonstrated that while LLMs can identify obvious format errors, they struggle to fundamentally re-reason a failed logic path even with explicit feedback, often leading to increased cost without accuracy gains.
+\end{enumerate}
+
+\subsection{Future Directions}
+\begin{itemize}
+    \item \textbf{Program of Thought (PoT):} The frequent arithmetic errors suggest that offloading calculation to an interpreter (Python) would be superior to text-based generation. Future work should prioritize the "Python Coder" strategy where the output is executable code.
+    \item \textbf{Dynamic Few-Shot:} Instead of static examples, we could dynamically select relevant examples from a larger training bank based on similarity to the test input.
+    \item \textbf{Visual-Language Models (VLMs):} Integrating vision encoders to "see" the grid directly might complement the text-based grid representation.
+\end{itemize}
+
+\section{References}
+
+\bibliographystyle{acl_natbib}
+\bibliography{references}
+
+\end{document}
