@@ -15,7 +15,7 @@ import threading
 from template import construct_prompt, parse_output
 
 # Configuration
-API_KEY = "sk-fb61f5560c4a475ab2662dcfe34bc7cf"  # REPLACE WITH YOUR DEEPSEEK API KEY
+API_KEY = "sk-***"  # REPLACE WITH YOUR DEEPSEEK API KEY
 BASE_URL = "https://api.deepseek.com/v1"  # DeepSeek Official Endpoint
 MODEL_NAME = "deepseek-chat"  # V3.2 non-reasoning as requested
 INPUT_FILE = "val.jsonl"  # Ensure this file exists
